@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VisionVR</title>
+<style>
+:root{--g:rgba(46,46,52,.55);--t:#fff;--m:rgba(255,255,255,.6);--a:#4d8bff}
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;touch-action:none}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;color:var(--t);font:15px -apple-system,system-ui,sans-serif}
+#cam,#env,#hc{position:fixed;inset:0;width:100%;height:100%}
+#cam{object-fit:cover}
+#env{background-repeat:repeat-x;background-size:auto 100%;display:none}
+#hc{pointer-events:none;z-index:50}
+#world{position:fixed;inset:0;z-index:10}
+.win{position:absolute;background:var(--g);backdrop-filter:blur(30px) saturate(1.6);-webkit-backdrop-filter:blur(30px) saturate(1.6);border:1px solid rgba(255,255,255,.18);border-radius:28px;box-shadow:0 20px 60px rgba(0,0,0,.45);overflow:hidden;min-width:200px;min-height:160px;animation:pop .35s cubic-bezier(.2,1.3,.4,1)}
+@keyframes pop{from{transform:scale(.85);opacity:0}}
+.bar{height:30px;display:flex;justify-content:center;align-items:center;cursor:grab}
+.bar i{width:90px;height:6px;border-radius:3px;background:rgba(255,255,255,.55)}
+.x{position:absolute;left:12px;top:6px;width:20px;height:20px;border-radius:50%;background:rgba(255,255,255,.22);text-align:center;line-height:20px;font-size:12px}
+.rs{position:absolute;right:0;bottom:0;width:44px;height:44px;border-right:5px solid rgba(255,255,255,.6);border-bottom:5px solid rgba(255,255,255,.6);border-radius:0 0 28px 0;opacity:.8}
+.body{padding:6px 20px 50px;height:calc(100% - 30px);overflow:hidden}
+h2{margin:4px 0 12px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.ic{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;padding:8px;border-radius:20px}
+.ic b{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:28px}
+.ic:active,.hov{background:rgba(255,255,255,.18)}
+.row{padding:14px 16px;border-radius:16px;background:rgba(255,255,255,.1);margin-bottom:8px}
+.row.on{background:var(--a)}
+.hov{outline:2px solid rgba(255,255,255,.6)}
+#dock{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:20;display:flex;gap:6px;padding:8px 14px;border-radius:40px;background:var(--g);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid rgba(255,255,255,.18)}
+#dock div{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:22px}
+#start{position:fixed;inset:0;z-index:99;background:#05060c;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+#start button{font:600 18px system-ui;padding:16px 36px;border-radius:30px;border:0;background:#fff;color:#000}
+#st{color:var(--m);font-size:13px;max-width:320px}
+</style></head><body>
+<div id="start"><h1 style="margin:0;font-weight:300;font-size:34px">Vision<b>VR</b></h1>
+<div id="st">Câmera (passthrough), giroscópio e rastreamento de mãos. Pince polegar + indicador para segurar, mover e redimensionar janelas. Funciona também com toque/mouse.</div>
+<button id="go">Entrar</button></div>
+<video id="cam" playsinline muted autoplay></video>
+<div id="env"></div>
+<div id="world"></div>
+<canvas id="hc"></canvas>
+<div id="dock">
+<div data-a="home">⌂</div><div data-a="env">🏔</div><div data-a="hands">✋</div><div data-a="pt">👁</div><div data-a="set">⚙</div></div>
+<script>
+const $=s=>document.querySelector(s),W=$('#world'),cam=$('#cam'),envEl=$('#env'),hc=$('#hc'),cx=hc.getContext('2d');
+const oc=document.createElement('canvas'),ox=oc.getContext('2d');
+let vw=innerWidth,vh=innerHeight,PPD=9,yaw=0,pitch=0,y0=null,pt=true,hm=0,z=10,tracking=false;
+const APPS={instagram:['📷','Instagram','linear-gradient(45deg,#f9ce34,#ee2a7b,#6228d7)','https://www.instagram.com'],
+facebook:['f','Facebook','#1877f2','https://www.facebook.com'],youtube:['▶','YouTube','#f00','https://www.youtube.com'],
+chrome:['◎','Chrome','conic-gradient(#ea4335,#fbbc05,#34a853,#4285f4,#ea4335)','https://www.google.com']};
+const ENVS={mountain:'Montanha ao pôr do sol',forest:'Floresta',house:'Casa à noite',space:'Espaço'};
+function rs(){vw=innerWidth;vh=innerHeight;hc.width=oc.width=vw;hc.height=oc.height=vh}addEventListener('resize',rs);rs();
+/* ---------- janelas ---------- */
+function html(k){
+ if(k=='home')return`<h2>Início</h2><div class=grid>${Object.entries(APPS).map(([i,a])=>`<div class=ic data-u="${a[3]}"><b style="background:${a[2]}">${a[0]}</b>${a[1]}</div>`).join('')}<div class=ic data-a=env><b style="background:#2c6">🏔</b>Ambientes</div><div class=ic data-a=hands><b style="background:#888">✋</b>Mãos</div></div>`;
+ if(k=='env')return`<h2>Ambientes</h2><div class="row ${pt?'on':''}" data-e=pt>Passthrough (mundo real)</div>`+Object.entries(ENVS).map(([i,n])=>`<div class=row data-e=${i}>${n}</div>`).join('');
+ if(k=='hands')return`<h2>Modelos de mão</h2>`+['Contorno (Hand Outline)','Malha (Hand Mesh Outline)','Oculta'].map((n,i)=>`<div class="row ${hm==i?'on':''}" data-h=${i}>${n}</div>`).join('');
+ if(k=='set'){const d=new Date();return`<h2>${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}</h2><div class=row>Rastreamento: <span id=trk>${tracking?'mãos ativas':'carregando…'}</span></div><div class=row data-a=recenter>Recentralizar visão</div>`}
+ return''}
+function win(k,x,y,w,h){const o=document.querySelector(`.win[data-k=${k}]`);if(o){o.style.zIndex=++z;return}
+ const d=document.createElement('div');d.className='win';d.dataset.k=k;
+ Object.assign(d.style,{left:(x??vw*.1)+'px',top:(y??vh*.15)+'px',width:(w??Math.min(380,vw*.8))+'px',height:(h??380)+'px',zIndex:++z});
+ d.innerHTML=`<div class=bar><span class=x data-x>✕</span><i></i></div><div class=body>${html(k)}</div><div class=rs></div>`;W.appendChild(d)}
+function refresh(k){const d=document.querySelector(`.win[data-k=${k}] .body`);if(d)d.innerHTML=html(k)}
+function act(el){
+ if(!el)return;let t;
+ if(t=el.closest('[data-x]'))t.closest('.win').remove();
+ else if(t=el.closest('[data-a]')){const a=t.dataset.a;if(a=='pt')setEnv('pt');else if(a=='recenter')y0=null;else win(a)}
+ else if(t=el.closest('[data-e]'))setEnv(t.dataset.e);
+ else if(t=el.closest('[data-h]')){hm=+t.dataset.h;refresh('hands')}
+ else if(t=el.closest('[data-u]'))open(t.dataset.u,'_blank')}
+/* ---------- ambientes 360° ---------- */
+function rnd(s){let a=s;return()=>(a=(a*16807)%2147483647)/2147483647}
+function pano(k){const c=document.createElement('canvas'),w=360*PPD,h=720,g=c.getContext('2d'),r=rnd(7);c.width=w;c.height=h;
+ const ridge=(base,amp,col,f)=>{g.fillStyle=col;g.beginPath();g.moveTo(0,h);for(let x=0;x<=w;x+=6){const u=x/w*Math.PI*2;g.lineTo(x,base-amp*(Math.sin(u*f)*.5+Math.sin(u*f*2.3+1)*.3+Math.sin(u*f*5+2)*.2))}g.lineTo(w,h);g.fill()};
+ let s=g.createLinearGradient(0,0,0,h);
+ if(k=='mountain'){[[0,'#1b2a5e'],[.45,'#c2537a'],[.62,'#ffa45c'],[1,'#33243a']].forEach(a=>s.addColorStop(...a));g.fillStyle=s;g.fillRect(0,0,w,h);
+  g.fillStyle='#ffd7a0';g.beginPath();g.arc(w*.3,h*.55,50,0,7);g.fill();ridge(h*.62,90,'#6a4a7a',3);ridge(h*.72,80,'#43355c',5);ridge(h*.82,60,'#241d3a',7);
+  g.fillStyle='#0d0a18';g.fillRect(0,h*.9,w,h)}
+ if(k=='forest'){[[0,'#9cc7b0'],[.6,'#d9e8c6'],[1,'#173020']].forEach(a=>s.addColorStop(...a));g.fillStyle=s;g.fillRect(0,0,w,h);
+  ridge(h*.55,60,'#6fa08a',4);for(let i=0;i<260;i++){const x=r()*w,y=h*.55+r()*h*.45,sz=30+(y-h*.5)*.35;g.fillStyle=`hsl(${130+r()*20},${40+r()*20}%,${10+(y/h)*14}%)`;g.beginPath();g.moveTo(x,y-sz*2.6);g.lineTo(x+sz*.7,y);g.lineTo(x-sz*.7,y);g.fill();g.fillStyle='#3a2a1a';g.fillRect(x-3,y,6,sz*.4)}
+  g.fillStyle='#1d3a22';g.fillRect(0,h*.92,w,h)}
+ if(k=='house'){g.fillStyle='#2a1b12';g.fillRect(0,0,w,h);for(let i=0;i<8;i++){const x=i*w/8;g.fillStyle='#3b2619';g.fillRect(x+10,0,w/8-20,h*.62);
+   let q=g.createLinearGradient(0,0,0,h*.6);q.addColorStop(0,'#101a3c');q.addColorStop(1,'#ff9a5a');if(i%2==0){g.fillStyle=q;g.fillRect(x+40,60,w/8-80,h*.5)}else{let l=g.createRadialGradient(x+w/16,h*.35,5,x+w/16,h*.35,160);l.addColorStop(0,'rgba(255,190,100,.9)');l.addColorStop(1,'rgba(255,190,100,0)');g.fillStyle=l;g.fillRect(x,0,w/8,h*.7)}}
+  g.fillStyle='#6b4428';g.fillRect(0,h*.62,w,h);for(let x=0;x<w;x+=70){g.fillStyle='rgba(0,0,0,.25)';g.fillRect(x,h*.62,3,h)}}
+ if(k=='space'){g.fillStyle='#02030a';g.fillRect(0,0,w,h);for(let i=0;i<900;i++){g.fillStyle=`rgba(255,255,255,${r()})`;g.fillRect(r()*w,r()*h,1+r()*2,1+r()*2)}
+  const n=g.createRadialGradient(w*.6,h*.4,10,w*.6,h*.4,260);n.addColorStop(0,'rgba(140,80,255,.6)');n.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=n;g.fillRect(0,0,w,h)}
+ return c.toDataURL('image/jpeg',.8)}
+function setEnv(k){pt=k=='pt';cam.style.display=pt?'block':'none';envEl.style.display=pt?'none':'block';
+ if(!pt)envEl.style.backgroundImage=`url(${pano(k)})`;refresh('env')}
+/* ---------- giroscópio ---------- */
+function onOri(e){if(e.alpha==null)return;if(y0==null)y0=e.alpha;let d=e.alpha-y0;d=((d+540)%360)-180;yaw=d;pitch=Math.max(-40,Math.min(40,(e.beta||90)-80));
+ const tx=yaw*PPD,ty=pitch*PPD;W.style.transform=`translate(${tx}px,${ty}px)`;envEl.style.backgroundPosition=`${-(vw/2)+tx}px ${ty*.5-120}px`}
+/* ---------- cursor: mão / mouse unificados ---------- */
+let cur={x:vw/2,y:vh/2,down:false,on:false,drag:null,hov:null};
+function cDown(){cur.down=true;const e=document.elementFromPoint(cur.x,cur.y);if(!e)return;const w=e.closest('.win');
+ if(w){w.style.zIndex=++z;const r=w.getBoundingClientRect();
+  if(e.closest('.rs'))cur.drag={w,m:'r',ox:cur.x-r.width,oy:cur.y-r.height};
+  else if(e.closest('.bar')&&!e.closest('[data-x]'))cur.drag={w,m:'m',ox:cur.x-w.offsetLeft,oy:cur.y-w.offsetTop};
+  else cur.start=e}else cur.start=e}
+function cMove(){const d=cur.drag;if(d){const wx=cur.x-(yawPx()),wy=cur.y-(pitchPx());
+  if(d.m=='m'){d.w.style.left=(cur.x-d.ox)+'px';d.w.style.top=(cur.y-d.oy)+'px'}
+  else{d.w.style.width=Math.max(220,cur.x-d.ox)+'px';d.w.style.height=Math.max(180,cur.y-d.oy)+'px'}}
+ const e=document.elementFromPoint(cur.x,cur.y),h=e&&e.closest('.ic,.row,[data-a],[data-x]');
+ if(cur.hov!==h){cur.hov&&cur.hov.classList.remove('hov');h&&h.classList.add('hov');cur.hov=h}}
+const yawPx=()=>0,pitchPx=()=>0;
+function cUp(){cur.down=false;if(cur.drag){cur.drag=null}else if(cur.start){const e=document.elementFromPoint(cur.x,cur.y);if(e&&cur.start.closest&&e.closest&&cur.start.closest('.ic,.row,[data-a],[data-x],[data-u],[data-e],[data-h]')===e.closest('.ic,.row,[data-a],[data-x],[data-u],[data-e],[data-h]'))act(e)}cur.start=null}
+addEventListener('pointerdown',e=>{if(tracking&&e.pointerType=='touch'&&false)return;cur.x=e.clientX;cur.y=e.clientY;cDown()});
+addEventListener('pointermove',e=>{cur.x=e.clientX;cur.y=e.clientY;cMove()});
+addEventListener('pointerup',cUp);
+/* ---------- hand tracking (MediaPipe) ---------- */
+const CH=[[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]],PALM=[0,1,5,9,13,17];
+let hl=null,pinched=false,lastT=-1;
+async function initHands(){try{
+ const M=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+ const f=await M.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+ hl=await M.HandLandmarker.createFromOptions(f,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+ tracking=true;const t=$('#trk');if(t)t.textContent='mãos ativas'}catch(e){console.error(e);const t=$('#trk');if(t)t.textContent='indisponível (use toque)'}}
+function map(l){const vw0=cam.videoWidth||1280,vh0=cam.videoHeight||720,s=Math.max(vw/vw0,vh/vh0);return{x:l.x*vw0*s-(vw0*s-vw)/2,y:l.y*vh0*s-(vh0*s-vh)/2}}
+function loop(){requestAnimationFrame(loop);cx.clearRect(0,0,vw,vh);
+ if(!hl||cam.readyState<2||cam.currentTime===lastT)return;lastT=cam.currentTime;
+ const r=hl.detectForVideo(cam,performance.now()),hs=r.landmarks||[];let best=null;
+ const hue=(performance.now()/12)%360;
+ hs.forEach(lm=>{const p=lm.map(map),sz=Math.hypot(p[0].x-p[9].x,p[0].y-p[9].y)||60,pd=Math.hypot(lm[4].x-lm[8].x,lm[4].y-lm[8].y)*(cam.videoWidth/ (Math.hypot(lm[0].x-lm[9].x,lm[0].y-lm[9].y)*cam.videoWidth||1));
+  const pinch=pd<(pinched?.45:.3);const mid={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};if(!best||pinch)best={pinch,mid,idx:p[8]};
+  if(hm==2)return;const lw=sz*.34;
+  if(hm==0){ox.clearRect(0,0,vw,vh);ox.lineCap=ox.lineJoin='round';ox.globalCompositeOperation='source-over';ox.strokeStyle=ox.fillStyle='#fff';ox.lineWidth=lw;
+   CH.forEach(c=>{ox.beginPath();c.forEach((i,k)=>k?ox.lineTo(p[i].x,p[i].y):ox.moveTo(p[i].x,p[i].y));ox.stroke()});
+   ox.beginPath();PALM.forEach((i,k)=>k?ox.lineTo(p[i].x,p[i].y):ox.moveTo(p[i].x,p[i].y));ox.fill();
+   ox.globalCompositeOperation='destination-out';ox.lineWidth=lw*.62;CH.forEach(c=>{ox.beginPath();c.forEach((i,k)=>k?ox.lineTo(p[i].x,p[i].y):ox.moveTo(p[i].x,p[i].y));ox.stroke()});
+   const cx0=(p[0].x+p[9].x)/2,cy0=(p[0].y+p[9].y)/2;ox.save();ox.translate(cx0,cy0);ox.scale(.62,.62);ox.translate(-cx0,-cy0);ox.beginPath();PALM.forEach((i,k)=>k?ox.lineTo(p[i].x,p[i].y):ox.moveTo(p[i].x,p[i].y));ox.fill();ox.restore();
+   ox.globalCompositeOperation='source-in';const g=ox.createLinearGradient(0,0,vw,vh);[0,.5,1].forEach((s,i)=>g.addColorStop(s,`hsl(${hue+i*120},100%,60%)`));ox.fillStyle=g;ox.fillRect(0,0,vw,vh);
+   cx.shadowColor=`hsl(${hue},100%,60%)`;cx.shadowBlur=18;cx.drawImage(oc,0,0);cx.shadowBlur=0}
+  else{cx.lineWidth=2;cx.strokeStyle=`hsl(${hue},100%,65%)`;cx.shadowColor=cx.strokeStyle;cx.shadowBlur=8;
+   CH.forEach(c=>{cx.beginPath();c.forEach((i,k)=>k?cx.lineTo(p[i].x,p[i].y):cx.moveTo(p[i].x,p[i].y));cx.stroke()});
+   cx.beginPath();[5,9,13,17].forEach((i,k)=>{cx.moveTo(p[i].x,p[i].y);cx.lineTo(p[i===17?5:i+4].x,p[i===17?5:i+4].y)});cx.stroke();
+   cx.shadowBlur=0;cx.fillStyle='#fff';p.forEach(q=>{cx.beginPath();cx.arc(q.x,q.y,3.5,0,7);cx.fill()})}});
+ if(best){const k=.45;cur.x+=(best.mid.x-cur.x)*k;cur.y+=(best.mid.y-cur.y)*k;cx.fillStyle=best.pinch?'#4d8bff':'rgba(255,255,255,.85)';cx.beginPath();cx.arc(cur.x,cur.y,best.pinch?9:6,0,7);cx.fill();
+  if(best.pinch&&!pinched){pinched=true;cDown()}else if(!best.pinch&&pinched){pinched=false;cUp()}cMove()}
+ else if(pinched){pinched=false;cUp()}}
+/* ---------- iniciar ---------- */
+$('#go').onclick=async()=>{
+ try{if(DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission()}catch(e){}
+ addEventListener('deviceorientation',onOri);
+ try{cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:1280,height:720},audio:false});await cam.play()}catch(e){$('#st').textContent='Câmera indisponível: abra em HTTPS e permita o acesso. Modo toque/mouse ativo.'}
+ $('#start').remove();win('home',vw*.08,vh*.12);initHands();loop();
+ if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})};
+</script></body></html>
